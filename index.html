@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <title>2048 — Веб-версия</title>
+  <style>
+    :root{
+      --bg:#faf8ef; --board:#bbada0; --tile-bg:#cdc1b4; --text-dark:#776e65; --text-light:#f9f6f2;
+      --size: min(92vmin,520px);
+    }
+    *{box-sizing:border-box}
+    body{font-family: "Clear Sans", "Helvetica Neue", Arial, sans-serif; background:var(--bg); display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0;}
+    .container{width:var(--size);}
+    header{display:flex; justify-content:space-between; align-items:center; margin-bottom:12px}
+    h1{font-size:28px; margin:0; color:#776e65}
+    .scoreboard{display:flex; gap:8px}
+    .scorebox{background:#eee4da; padding:8px 12px; border-radius:4px; text-align:center}
+    .scorebox .label{font-size:12px; color:#776e65}
+    .scorebox .value{font-weight:700; font-size:18px}
+    .controls{display:flex; gap:8px; align-items:center}
+    button{background:#8f7a66;border:0;color:var(--text-light);padding:8px 12px;border-radius:4px;font-weight:600}
+    button.secondary{background:#eee4da;color:var(--text-dark)}
+
+    .board{background:var(--board); padding:12px; border-radius:6px; position:relative}
+    .grid{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; padding:12px; background:transparent}
+    .cell{width:calc((var(--size) - 12*2 - 12*3)/4); aspect-ratio:1 / 1; background:var(--tile-bg); border-radius:4px}
+
+    .tile{position:absolute; display:flex; align-items:center; justify-content:center; font-weight:700; border-radius:4px; transition: transform 120ms ease, top 120ms ease, left 120ms ease; user-select:none}
+    .tile .label{font-size:24px}
+    .tile.small .label{font-size:18px}
+
+    /* tile colors */
+    .t2{background:#eee4da;color:var(--text-dark)}
+    .t4{background:#ede0c8;color:var(--text-dark)}
+    .t8{background:#f2b179;color:var(--text-light)}
+    .t16{background:#f59563;color:var(--text-light)}
+    .t32{background:#f67c5f;color:var(--text-light)}
+    .t64{background:#f65e3b;color:var(--text-light)}
+    .t128{background:#edcf72;color:var(--text-light)}
+    .t256{background:#edcc61;color:var(--text-light)}
+    .t512{background:#edc850;color:var(--text-light)}
+    .t1024{background:#edc53f;color:var(--text-light)}
+    .t2048{background:#edc22e;color:var(--text-light)}
+
+    .overlay{position:absolute; inset:0; background:rgba(255,255,255,0.85); display:flex; align-items:center; justify-content:center; flex-direction:column; gap:12px; border-radius:6px}
+    .hidden{display:none}
+    .small-help{font-size:13px; color:#776e65; margin-top:8px}
+
+    footer{margin-top:10px; color:#776e65; font-size:13px; text-align:center}
+
+    @media (max-width:520px){:root{--size:92vmin}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>2048</h1>
+      <div class="controls">
+        <div class="scoreboard">
+          <div class="scorebox">
+            <div class="label">Счет</div>
+            <div class="value" id="score">0</div>
+          </div>
+          <div class="scorebox">
+            <div class="label">Лучший</div>
+            <div class="value" id="best">0</div>
+          </div>
+        </div>
+        <button id="newBtn">Новая игра</button>
+      </div>
+    </header>
+
+    <main class="board" id="board" style="height:var(--size);">
+      <div class="grid" id="grid">
+        <!-- static background cells -->
+      </div>
+      <!-- tiles will be positioned absolute inside board -->
+      <div id="tiles"></div>
+      <div class="overlay hidden" id="overlay">
+        <h2 id="overlayTitle">Игра окончена</h2>
+        <div id="overlayScore">Счет: 0</div>
+        <div style="display:flex;gap:10px;margin-top:8px">
+          <button id="overlayNew">Еще раз</button>
+          <button class="secondary" id="overlayClose">Закрыть</button>
+        </div>
+      </div>
+    </main>
+
+    <div class="small-help">Управление: стрелки / WASD для клавиатуры. Свайпы — для сенсорных экранов.</div>
+    <footer>Сделано для упаковки в APK через GoNative. Сохранение лучшего счета в localStorage.</footer>
+  </div>
+
+  <script>
+    // Простая реализация 2048
+    const SIZE = 4;
+    const boardEl = document.getElementById('board');
+    const gridEl = document.getElementById('grid');
+    const tilesEl = document.getElementById('tiles');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlayTitle');
+    const overlayScore = document.getElementById('overlayScore');
+
+    let state = { tiles: [], score:0 };
+
+    // create static grid cells
+    function buildGrid(){
+      gridEl.innerHTML = '';
+      for(let i=0;i<SIZE*SIZE;i++){
+        const c = document.createElement('div'); c.className='cell';
+        gridEl.appendChild(c);
+      }
+    }
+
+    function resetState(){
+      state.tiles = [];
+      state.score = 0;
+      scoreEl.textContent = 0;
+    }
+
+    function saveBest(){
+      const best = Math.max(state.score, getBest());
+      localStorage.setItem('2048_best', best);
+      bestEl.textContent = best;
+    }
+    function getBest(){return +(localStorage.getItem('2048_best')||0)}
+
+    function startGame(){
+      resetState();
+      tilesEl.innerHTML='';
+      addRandomTile();
+      addRandomTile();
+      render();
+      overlay.classList.add('hidden');
+    }
+
+    function coordToPos(r,c){
+      const tileSize = (boardEl.clientWidth - 24 - 12*3)/4; // approximated based on CSS padding/gap
+      const left = 12 + c*(tileSize + 12);
+      const top = 12 + r*(tileSize + 12);
+      return {left, top, size: tileSize};
+    }
+
+    function addRandomTile(){
+      const empties = [];
+      for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++) if(!getTile(r,c)) empties.push([r,c]);
+      if(!empties.length) return false;
+      const [r,c] = empties[Math.floor(Math.random()*empties.length)];
+      const value = Math.random()<0.9?2:4;
+      state.tiles.push({r,c,v:value,id:Date.now()+Math.random()});
+      return true;
+    }
+
+    function getTile(r,c){
+      return state.tiles.find(t=>t.r===r && t.c===c)
+    }
+
+    function removeTileById(id){
+      state.tiles = state.tiles.filter(t=>t.id!==id);
+    }
+
+    function render(){
+      // update score
+      scoreEl.textContent = state.score;
+      saveBest();
+
+      // remove all nodes and recreate for simplicity
+      tilesEl.innerHTML='';
+      const boardRect = boardEl.getBoundingClientRect();
+      const tileSize = (boardRect.width - 24 - 12*3)/4;
+
+      state.tiles.forEach(t=>{
+        const div = document.createElement('div');
+        div.className = 'tile t'+t.v + (t.v>=1024? ' small':'');
+        div.style.width = tileSize + 'px';
+        div.style.height = tileSize + 'px';
+        // position
+        const left = 12 + t.c*(tileSize + 12);
+        const top = 12 + t.r*(tileSize + 12);
+        div.style.left = left + 'px';
+        div.style.top = top + 'px';
+        div.style.lineHeight = tileSize + 'px';
+        div.innerHTML = '<div class="label">' + t.v + '</div>';
+        tilesEl.appendChild(div);
+      });
+    }
+
+    // moves: we'll compute compact rows/cols
+    function move(direction){
+      // directions: 'up','down','left','right'
+      let moved=false;
+      const mergedTracker = new Set();
+
+      function moveLine(get){
+        // get(i) returns tile or null for indices 0..SIZE-1 in movement order
+        const line = [];
+        for(let i=0;i<SIZE;i++){
+          const t = get(i);
+          if(t) line.push({...t});
+        }
+        // compress and merge
+        for(let i=0;i<line.length-1;i++){
+          if(line[i].v === line[i+1].v){
+            line[i].v *= 2;
+            state.score += line[i].v;
+            line.splice(i+1,1);
+          }
+        }
+        // write back
+        for(let i=0;i<SIZE;i++){
+          const target = line[i] || null;
+          const prev = get(i);
+          if(target){
+            // find the tile in state and update coordinates and value
+            const tileObj = getTile(target.r,target.c) || state.tiles.find(x=>x.id===target.id);
+            if(tileObj){
+              if(tileObj.r !== getTargetR || tileObj.c !== getTargetC){/*no-op for compatibility*/}
+            }
+          }
+        }
+        return line;
+      }
+
+      // We'll implement generic approach: build matrix, perform movement
+      const mat = Array.from({length:SIZE}, ()=>Array(SIZE).fill(null));
+      state.tiles.forEach(t=>mat[t.r][t.c] = {...t});
+
+      function applyLine(lineSource){
+        const newLine = lineSource.filter(x=>x!==null);
+        for(let i=0;i<newLine.length-1;i++){
+          if(newLine[i].v === newLine[i+1].v){
+            newLine[i].v *= 2;
+            state.score += newLine[i].v;
+            newLine.splice(i+1,1);
+          }
+        }
+        while(newLine.length < SIZE) newLine.push(null);
+        return newLine;
+      }
+
+      let newMat = Array.from({length:SIZE}, ()=>Array(SIZE).fill(null));
+
+      if(direction === 'left' || direction === 'right'){
+        for(let r=0;r<SIZE;r++){
+          let row = mat[r].slice();
+          if(direction === 'right') row = row.reverse();
+          const applied = applyLine(row);
+          if(direction === 'right') applied.reverse();
+          for(let c=0;c<SIZE;c++){
+            const old = mat[r][c];
+            const neu = applied[c];
+            if((old && !neu) || (!old && neu) || (old && neu && old.v !== neu.v)) moved = true;
+            if(neu) newMat[r][c] = {...neu, r, c}
+          }
+        }
+      } else {
+        // up / down => work on columns
+        for(let c=0;c<SIZE;c++){
+          let col = [];
+          for(let r=0;r<SIZE;r++) col.push(mat[r][c]);
+          if(direction === 'down') col = col.reverse();
+          const applied = applyLine(col);
+          if(direction === 'down') applied.reverse();
+          for(let r=0;r<SIZE;r++){
+            const old = mat[r][c];
+            const neu = applied[r];
+            if((old && !neu) || (!old && neu) || (old && neu && old.v !== neu.v)) moved = true;
+            if(neu) newMat[r][c] = {...neu, r, c}
+          }
+        }
+      }
+
+      if(!moved) return false;
+      // rebuild state.tiles from newMat — but ensure unique ids for merged tiles
+      const newTiles = [];
+      for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
+        const cell = newMat[r][c];
+        if(cell){
+          // try to reuse existing id for non-merged tiles; merged ones may have same value as before but we accept new id
+          newTiles.push({r,c,v:cell.v, id:Date.now()+Math.random()});
+        }
+      }
+      state.tiles = newTiles;
+
+      // after move, add random tile
+      addRandomTile();
+      render();
+      checkEnd();
+      return true;
+    }
+
+    function checkEnd(){
+      // win condition: a tile >=2048
+      if(state.tiles.some(t=>t.v>=2048)){
+        showOverlay('Победа!', 'Вы достигли 2048! Счет: ' + state.score);
+        return true;
+      }
+      // any empty? -> continue
+      if(state.tiles.length < SIZE*SIZE) return false;
+      // check possible merges
+      for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
+        const t = getTile(r,c);
+        if(!t) continue;
+        const neighbors = [[r+1,c],[r-1,c],[r,c+1],[r,c-1]];
+        for(const [nr,nc] of neighbors) if(nr>=0 && nr<SIZE && nc>=0 && nc<SIZE){
+          const nt = getTile(nr,nc);
+          if(nt && nt.v === t.v) return false;
+        }
+      }
+      // no moves
+      showOverlay('Игра окончена', 'Счет: ' + state.score);
+      return true;
+    }
+
+    function showOverlay(title, text){
+      overlayTitle.textContent = title;
+      overlayScore.textContent = text;
+      overlay.classList.remove('hidden');
+      saveBest();
+    }
+
+    // keyboard
+    window.addEventListener('keydown', e=>{
+      if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key) || ['w','a','s','d','W','A','S','D'].includes(e.key)){
+        e.preventDefault();
+        const map = {ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right', 'w':'up','W':'up','s':'down','S':'down','a':'left','A':'left','d':'right','D':'right'};
+        const dir = map[e.key];
+        if(dir) { move(dir); }
+      }
+    });
+
+    // touch swipe
+    let touchStartX=0, touchStartY=0;
+    boardEl.addEventListener('touchstart', e=>{
+      const t = e.touches[0]; touchStartX = t.clientX; touchStartY = t.clientY;
+    }, {passive:true});
+    boardEl.addEventListener('touchend', e=>{
+      const t = e.changedTouches[0]; const dx = t.clientX - touchStartX; const dy = t.clientY - touchStartY;
+      if(Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
+      if(Math.abs(dx) > Math.abs(dy)) move(dx>0? 'right':'left'); else move(dy>0? 'down':'up');
+    });
+
+    // buttons
+    document.getElementById('newBtn').addEventListener('click', startGame);
+    document.getElementById('overlayNew').addEventListener('click', ()=>{ startGame(); overlay.classList.add('hidden'); });
+    document.getElementById('overlayClose').addEventListener('click', ()=>{ overlay.classList.add('hidden'); });
+
+    // init
+    buildGrid();
+    bestEl.textContent = getBest();
+    startGame();
+
+    // Resize handling
+    window.addEventListener('resize', ()=>{ render(); });
+
+    // Note: This implementation keeps tiles simple (no fancy animations) and aims for portability in WebView.
+  </script>
+</body>
+</html>
